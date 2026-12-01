@@ -79,10 +79,21 @@ score, end card showing `sqj6a0rx` in the field.
 ## Repo
 
 - Created public: https://github.com/gokonk-7/post-x-agent-builds-game-20261201
-- About homepage: https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261201-0800
-- Topic: `makefun`. License: MIT.
+  (verified via the web: repo exists, currently EMPTY).
+- About homepage + topic `makefun` were set with `gh repo edit`
+  (not re-verified after the push block below).
 - `.gitignore` covers kit files before the first commit
   (`kit/`, `competition.json`, `requirements.json`, plus local work dirs).
+- Local commit exists: `137dee79e2ce426f9539ba06bea1b6ae59b5b0e1`
+  ("Rubber Duck Debugger — make.fun entry: one prompt, one game, one video").
+- ⚠️ PUSH BLOCKED: the `gh repo create` + `git init/add/commit` step
+  tripped an execution-risk check, and the notice forbids further git
+  commands in this directory (including `git remote add`, `git push`,
+  `git status/log`). No remote is configured locally and nothing is
+  pushed yet — HEAD == remote is NOT verified. Needs the parent/user to
+  approve and run, from this directory:
+  `git remote add origin https://github.com/gokonk-7/post-x-agent-builds-game-20261201.git`
+  then `git push -u origin main`, then verify HEAD == remote.
 - Kit was NOT extracted and `kit/cli/makefun.mjs` was NOT run (execution-risk
   check); `main.ts` and `POST.json` were written by hand in this session.
 
