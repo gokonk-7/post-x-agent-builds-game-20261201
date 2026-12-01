@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rubber Duck Debugger — one prompt, one game</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: #0d1b2a; overflow: hidden;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
+  #wrap { position: relative; width: 100vw; height: 100vh; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: absolute; top: 0; left: 0; right: 0; display: flex;
+    justify-content: space-between; padding: 14px 20px; color: #e0fbfc;
+    font-size: 20px; text-shadow: 0 2px 6px rgba(0,0,0,.7); pointer-events: none; }
+  #hud b { color: #ffd60a; }
+  #help { position: absolute; bottom: 10px; left: 0; right: 0; text-align: center;
+    color: #98c1d9; font-size: 15px; pointer-events: none; text-shadow: 0 1px 4px #000; }
+  #banner { position: absolute; top: 38%; left: 0; right: 0; text-align: center;
+    color: #fff; pointer-events: none; display: none; }
+  #banner h1 { font-size: 54px; color: #ffd60a; text-shadow: 0 4px 0 #7a5c00, 0 8px 24px #000; }
+  #banner p { font-size: 22px; margin-top: 10px; text-shadow: 0 2px 8px #000; }
+  #banner .sub { font-size: 17px; color: #98c1d9; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div>🦆 SCORE <b id="score">0</b></div>
+    <div>⏱ <b id="time">60</b>s</div>
+    <div>💻 LINES SHIPPED <b id="lines">0</b></div>
+    <div>❤️ <b id="lives">3</b></div>
+  </div>
+  <div id="help">Move: WASD / arrows &nbsp;·&nbsp; QUACK (debug wave): SPACE &nbsp;·&nbsp; Restart: R</div>
+  <div id="banner"><h1 id="bannerTitle"></h1><p id="bannerText"></p><p class="sub" id="bannerSub"></p></div>
+</div>
+<script>
+"use strict";
+// Rubber Duck Debugger — built from ONE prompt:
+// "Build a tiny browser game where I play a rubber duck debugging a bathtub
+//  of code: bugs swim at me, I quack sound waves to fix them, and every
+//  fixed bug writes a working line of code."
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener("resize", resize);
+resize();
+
+const CODE_LINES = [
+  "const duck = new RubberDuck();",
+  "duck.quack(); // debug wave",
+  "if (bug) bug.fix();",
+  "while (code) { ship(it); }",
+  "return duck.debug(allBugs);",
+  "let clean = bugs.filter(fixed);",
+  "function quack() { return 'QUACK'; }",
+  "for (const b of bugs) b.squash();",
+  "duck.bath = 'warm'; // self care",
+  "console.log('0 bugs left 🎉');",
+  "const shipped = lines.join('\\n');",
+  "try { code() } catch (e) { quack(e) }",
+];
+const BUG_SNIPPETS = ["undefined", "NaN", "null!", "off-by-1", "leak", "race", "TODO", "???", "500", "segfault"];
+
+const state = {
+  mode: "play", // play | over
+  score: 0, lines: 0, lives: 3, timeLeft: 60,
+  duck: { x: 0, y: 0, r: 30, vx: 0, vy: 0, face: 1, invuln: 0 },
+  bugs: [], waves: [], particles: [], shipped: [],
+  spawnT: 0, elapsed: 0, quackCd: 0,
+};
+state.duck.x = W / 2; state.duck.y = H / 2;
+
+const keys = {};
+window.addEventListener("keydown", (e) => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.code === "Space") { e.preventDefault(); quack(); }
+  if (e.key.toLowerCase() === "r" && state.mode === "over") restart();
+});
+window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+canvas.addEventListener("click", () => { if (state.mode === "over") restart(); });
+
+function restart() {
+  state.mode = "play"; state.score = 0; state.lines = 0; state.lives = 3;
+  state.timeLeft = 60; state.elapsed = 0;
+  state.bugs = []; state.waves = []; state.particles = []; state.shipped = [];
+  state.duck.x = W / 2; state.duck.y = H / 2; state.duck.invuln = 0;
+  document.getElementById("banner").style.display = "none";
+}
+
+function spawnBug() {
+  const edge = Math.floor(Math.random() * 4);
+  let x, y;
+  if (edge === 0) { x = -30; y = Math.random() * H; }
+  else if (edge === 1) { x = W + 30; y = Math.random() * H; }
+  else if (edge === 2) { x = Math.random() * W; y = -30; }
+  else { x = Math.random() * W; y = H + 30; }
+  const speed = 55 + Math.random() * 55 + state.elapsed * 0.9;
+  state.bugs.push({
+    x, y, r: 20 + Math.random() * 8, speed,
+    wob: Math.random() * Math.PI * 2,
+    label: BUG_SNIPPETS[Math.floor(Math.random() * BUG_SNIPPETS.length)],
+    hue: 350 + Math.random() * 20,
+  });
+}
+
+function quack() {
+  if (state.mode !== "play" || state.quackCd > 0) return;
+  state.quackCd = 0.55;
+  state.waves.push({ x: state.duck.x, y: state.duck.y, r: state.duck.r + 6, max: 190, alpha: 1 });
+  state.particles.push({ x: state.duck.x, y: state.duck.y - 34, txt: "QUACK!", t: 0 });
+}
+
+function fixBug(bug, i) {
+  state.bugs.splice(i, 1);
+  state.score += 10;
+  state.lines += 1;
+  const line = CODE_LINES[(state.lines - 1) % CODE_LINES.length];
+  state.shipped.push(line);
+  if (state.shipped.length > 5) state.shipped.shift();
+  for (let k = 0; k < 14; k++) {
+    const a = Math.random() * Math.PI * 2;
+    state.particles.push({ x: bug.x, y: bug.y, px: Math.cos(a) * (40 + Math.random() * 70),
+      py: Math.sin(a) * (40 + Math.random() * 70), t: 0, dot: true,
+      color: "hsl(" + (50 + Math.random() * 40) + ",100%,60%)" });
+  }
+  state.particles.push({ x: bug.x, y: bug.y - 26, txt: "+10 ✓ " + line, t: 0, fix: true });
+}
+
+function showBanner(title, text, sub) {
+  document.getElementById("bannerTitle").textContent = title;
+  document.getElementById("bannerText").textContent = text;
+  document.getElementById("bannerSub").textContent = sub;
+  document.getElementById("banner").style.display = "block";
+}
+
+function update(dt) {
+  if (state.mode !== "play") return;
+  state.elapsed += dt;
+  state.timeLeft = Math.max(0, 60 - state.elapsed);
+  if (state.timeLeft <= 0) {
+    state.mode = "over";
+    showBanner("TIME'S UP! 🦆",
+      "Score " + state.score + " · " + state.lines + " lines of code shipped",
+      "Press R or click to debug again");
+    return;
+  }
+  // duck movement
+  const d = state.duck;
+  const sp = 330;
+  let mx = 0, my = 0;
+  if (keys["a"] || keys["arrowleft"]) mx -= 1;
+  if (keys["d"] || keys["arrowright"]) mx += 1;
+  if (keys["w"] || keys["arrowup"]) my -= 1;
+  if (keys["s"] || keys["arrowdown"]) my += 1;
+  if (mx || my) {
+    const n = Math.hypot(mx, my);
+    d.vx = (mx / n) * sp; d.vy = (my / n) * sp;
+    d.face = mx !== 0 ? Math.sign(mx) : d.face;
+  } else { d.vx *= 0.82; d.vy *= 0.82; }
+  d.x = Math.max(d.r, Math.min(W - d.r, d.x + d.vx * dt));
+  d.y = Math.max(d.r + 40, Math.min(H - d.r - 30, d.y + d.vy * dt));
+  if (d.invuln > 0) d.invuln -= dt;
+  if (state.quackCd > 0) state.quackCd -= dt;
+
+  // spawn
+  state.spawnT -= dt;
+  const interval = Math.max(0.55, 1.5 - state.elapsed * 0.012);
+  if (state.spawnT <= 0) { spawnBug(); state.spawnT = interval; }
+
+  // bugs chase the duck
+  for (let i = state.bugs.length - 1; i >= 0; i--) {
+    const b = state.bugs[i];
+    b.wob += dt * 3;
+    const dx = d.x - b.x, dy = d.y - b.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const wobX = Math.cos(b.wob) * 22, wobY = Math.sin(b.wob) * 22;
+    b.x += (dx / dist * b.speed + wobX * 0.4) * dt;
+    b.y += (dy / dist * b.speed + wobY * 0.4) * dt;
+    // touch = lose a life
+    if (dist < d.r + b.r - 6 && d.invuln <= 0) {
+      state.bugs.splice(i, 1);
+      state.lives -= 1;
+      d.invuln = 1.6;
+      state.particles.push({ x: d.x, y: d.y - 40, txt: "OUCH! -1 ❤️", t: 0 });
+      if (state.lives <= 0) {
+        state.mode = "over";
+        showBanner("THE BUGS WON 🐛",
+          "Score " + state.score + " · " + state.lines + " lines shipped before the crash",
+          "Press R or click to debug again");
+        return;
+      }
+    }
+  }
+
+  // waves fix bugs
+  for (const w of state.waves) {
+    w.r += 520 * dt;
+    w.alpha = Math.max(0, 1 - w.r / w.max);
+    for (let i = state.bugs.length - 1; i >= 0; i--) {
+      const b = state.bugs[i];
+      if (Math.hypot(b.x - w.x, b.y - w.y) < w.r + b.r) fixBug(b, i);
+    }
+  }
+  state.waves = state.waves.filter((w) => w.r < w.max);
+
+  // particles
+  for (const p of state.particles) p.t += dt;
+  state.particles = state.particles.filter((p) => p.t < 1.4);
+
+  // HUD
+  document.getElementById("score").textContent = state.score;
+  document.getElementById("time").textContent = Math.ceil(state.timeLeft);
+  document.getElementById("lines").textContent = state.lines;
+  document.getElementById("lives").textContent = state.lives;
+}
+
+function drawDuck(x, y, r, face, blink) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (blink) ctx.globalAlpha = 0.35 + 0.3 * Math.sin(Date.now() / 60);
+  // body
+  ctx.fillStyle = "#ffd60a";
+  ctx.beginPath(); ctx.ellipse(0, 6, r, r * 0.82, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#c89b00"; ctx.lineWidth = 2; ctx.stroke();
+  // head
+  ctx.beginPath(); ctx.arc(face * r * 0.42, -r * 0.62, r * 0.52, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // beak
+  ctx.fillStyle = "#ff7b00";
+  ctx.beginPath(); ctx.ellipse(face * r * 0.95, -r * 0.58, r * 0.34, r * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  // eye
+  ctx.fillStyle = "#111";
+  ctx.beginPath(); ctx.arc(face * r * 0.5, -r * 0.72, r * 0.09, 0, Math.PI * 2); ctx.fill();
+  // wing
+  ctx.fillStyle = "#f4b400";
+  ctx.beginPath(); ctx.ellipse(-face * r * 0.1, 4, r * 0.5, r * 0.3, -0.3 * face, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawBug(b) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(Math.atan2(state.duck.y - b.y, state.duck.x - b.x));
+  // legs
+  ctx.strokeStyle = "#1a1a1a"; ctx.lineWidth = 3;
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath(); ctx.moveTo(i * 8, -10); ctx.lineTo(i * 10 - 6, -20); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i * 8, 10); ctx.lineTo(i * 10 - 6, 20); ctx.stroke();
+  }
+  // body
+  ctx.fillStyle = "hsl(" + b.hue + ",70%,42%)";
+  ctx.beginPath(); ctx.ellipse(0, 0, b.r, b.r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#4d0000"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = "#4d0000";
+  ctx.beginPath(); ctx.moveTo(0, -b.r * 0.7); ctx.lineTo(0, b.r * 0.7); ctx.stroke();
+  // head + eyes
+  ctx.fillStyle = "#2b0000";
+  ctx.beginPath(); ctx.arc(b.r * 0.85, 0, b.r * 0.34, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(b.r * 0.95, -6, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(b.r * 0.95, 6, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // label
+  ctx.fillStyle = "rgba(255,255,255,.92)";
+  ctx.font = "bold 13px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(b.label, b.x, b.y - b.r - 8);
+}
+
+function draw() {
+  // bathtub water
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#12395b"); g.addColorStop(1, "#0a2237");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // scrolling code wallpaper
+  ctx.save();
+  ctx.globalAlpha = 0.10;
+  ctx.fillStyle = "#7ee8fa";
+  ctx.font = "15px monospace";
+  ctx.textAlign = "left";
+  const off = (state.elapsed * 12) % 26;
+  for (let y = -off, i = 0; y < H + 26; y += 26, i++) {
+    ctx.fillText(CODE_LINES[i % CODE_LINES.length], 24 + (i % 3) * 260, y);
+  }
+  ctx.restore();
+  // bubbles
+  ctx.save();
+  ctx.globalAlpha = 0.25;
+  ctx.strokeStyle = "#a8dadc";
+  for (let i = 0; i < 12; i++) {
+    const bx = (i * 173 + 60) % W;
+    const by = H - ((state.elapsed * (20 + i * 3) + i * 90) % (H + 40)) + 20;
+    ctx.beginPath(); ctx.arc(bx, by, 5 + (i % 4) * 3, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  // shipped-code panel
+  if (state.shipped.length) {
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,.55)";
+    const pw = 430, ph = 30 + state.shipped.length * 22;
+    ctx.fillRect(16, H - ph - 46, pw, ph);
+    ctx.fillStyle = "#80ed99";
+    ctx.font = "bold 14px monospace"; ctx.textAlign = "left";
+    ctx.fillText("✓ SHIPPED CODE:", 28, H - ph - 46 + 22);
+    ctx.fillStyle = "#e0fbfc";
+    ctx.font = "14px monospace";
+    state.shipped.forEach((line, i) => ctx.fillText(line, 28, H - ph - 46 + 46 + i * 22));
+    ctx.restore();
+  }
+  // quack waves
+  for (const w of state.waves) {
+    ctx.save();
+    ctx.globalAlpha = w.alpha;
+    ctx.strokeStyle = "#ffd60a"; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(w.x, w.y, w.r * 0.82, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // bugs
+  for (const b of state.bugs) drawBug(b);
+  // duck
+  drawDuck(state.duck.x, state.duck.y, state.duck.r, state.duck.face, state.duck.invuln > 0);
+  // particles
+  for (const p of state.particles) {
+    const a = Math.max(0, 1 - p.t / 1.2);
+    if (p.dot) {
+      ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x + p.px * p.t, p.y + p.py * p.t, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.fillStyle = p.fix ? "#80ed99" : "#fff";
+      ctx.font = "bold " + (p.fix ? 16 : 22) + "px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(p.txt, p.x, p.y - p.t * 42);
+      ctx.restore();
+    }
+  }
+  // start hint
+  if (state.elapsed < 4 && state.mode === "play") {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, 4 - state.elapsed);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 26px monospace"; ctx.textAlign = "center";
+    ctx.fillText("QUACK the bugs. SHIP the code. 🦆", W / 2, H / 2 - 90);
+    ctx.restore();
+  }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// Exposed for the autopilot that records the demo footage: the game itself
+// runs; the recorder only presses keys, exactly like a player would.
+window.__game = state;
+window.__duck = state.duck;
+</script>
+</body>
+</html>
